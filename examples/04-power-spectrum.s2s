@@ -1,0 +1,141 @@
+'$PowerSpectrum|Power spectrum with FFT and averaging
+'===============================================================================
+' Example: Compute power spectrum of waveform channel with options
+' Demonstrates: SetPower, ArrFFT, windowing, log scaling
+' Requirements: Spike2 v6.00+
+'===============================================================================
+
+const key$ := "PowerSpec";
+const on%:=1, off%:=0;
+
+var tvh%, powVh%;
+var srcChan% := 1;
+var fftSize% := 1024;
+var window% := 1;          ' 0=none, 1=Hanning, 2=Hamming
+var avgMode% := 0;         ' 0=single, 1=average
+var logScale% := 1;        ' 0=linear, 1=log (dB)
+
+'----- MAIN -----
+Profile(key$, "channel", 1, srcChan%);
+Profile(key$, "fftSize", 1024, fftSize%);
+Profile(key$, "window", 1, window%);
+Profile(key$, "avgMode", 0, avgMode%);
+Profile(key$, "logScale", 1, logScale%);
+
+HideApps();
+DoToolbar();
+RestoreApps();
+halt;
+
+'----- TOOLBAR -----
+proc DoToolbar()
+ToolbarClear();
+ToolbarSet(0, "Idle", Idle%);
+ToolbarSet(1, "&Quit", Quit%);
+ToolbarSet(3, "&Setup", Setup%);
+ToolbarSet(5, "&Compute", Compute%);
+ToolbarSet(7, "&Export", Export%);
+Toolbar("Power Spectrum", 511);
+end;
+
+func Idle%()
+var hasTime% := (ViewKind(tvh%) = 0);
+ToolbarEnable(3, hasTime%);
+ToolbarEnable(5, hasTime% and srcChan% > 0 and ChanKind(srcChan%) >= 1 and ChanKind(srcChan%) <= 7);
+ToolbarEnable(7, ViewKind(powVh%) = 4);
+return 1;
+end;
+
+func Quit%()
+if ViewKind(powVh%) = 4 then View(powVh%); FileClose(0, -1); endif;
+Profile(key$, "channel", srcChan%);
+Profile(key$, "fftSize", fftSize%);
+Profile(key$, "window", window%);
+Profile(key$, "avgMode", avgMode%);
+Profile(key$, "logScale", logScale%);
+return 0;
+end;
+
+'----- SETUP -----
+func Setup%()
+var ok%, windowList$[3];
+windowList$[0] := "None";
+windowList$[1] := "Hanning";
+windowList$[2] := "Hamming";
+
+repeat
+    DlgCreate("Power Spectrum Setup", 100, 100, 55);
+    DlgChan(1, "Waveform channel", 1+7+64);  ' Waveform, RealWave, WaveMark
+    DlgList(2, "FFT size", "256|512|1024|2048|4096|8192", 6);
+    DlgList(3, "Window", windowList$[], 3);
+    DlgList(4, "Mode", "Single|Average", 2);
+    DlgCheck(5, "Log scale (dB)");
+    ok% := DlgShow(srcChan%, fftSize%, window%, avgMode%, logScale%);
+until ok% = 0;
+return 1;
+end;
+
+'----- COMPUTE -----
+func Compute%()
+var nBins%, title$, xUnits$, yUnits$;
+var sampleRate, freqRes;
+
+View(tvh%);
+if srcChan% <= 0 then return 0; endif;
+if ChanKind(srcChan%) < 1 or ChanKind(srcChan%) > 7 then
+    Message("Channel must be waveform type");
+    return 0;
+endif;
+
+sampleRate := 1.0 / Binsize(srcChan%);
+freqRes := sampleRate / fftSize%;
+nBins% := fftSize% / 2 + 1;
+
+' Create power spectrum view
+title$ := Print$("PSD Ch%d: %s", srcChan%, FileName$(3)+FileName$(4));
+xUnits$ := "Hz";
+yUnits$ := logScale% ? "dB" : "Power";
+powVh% := SetPower(srcChan%, fftSize%, window%, avgMode% + (logScale% * 2));
+WindowTitle$(title$);
+
+' Process entire file
+Process(0, Maxtime(), 0, 1);
+
+' Set frequency axis
+XRange(0, sampleRate / 2);
+ChanUnits$(1, yUnits$);
+XUnits$(xUnits$);
+
+Optimise();
+Window(0, 0, 80, 60);
+FrontView(powVh%);
+View(tvh%);
+
+Message(Print$("FFT: %d pts, Res: %.2f Hz, Range: 0-%.0f Hz", fftSize%, freqRes, sampleRate/2));
+return 1;
+end;
+
+'----- EXPORT -----
+func Export%()
+var fh%, i%, nBins%;
+var freq, power;
+
+View(powVh%);
+if ViewKind(powVh%) <> 4 then return 1; endif;
+
+fh% := FileOpen("", 8, 0, "Export power spectrum as CSV");
+if fh% <= 0 then return 1; endif;
+
+nBins% := Maxtime();  ' In result view, Maxtime = number of bins
+Print("Frequency,Power\n");
+for i% := 0 to nBins%-1 do
+    freq := BinToX(i%);
+    power := View(powVh%, 1).[i%];
+    Print("%.4f,%.6e\n", freq, power);
+next;
+
+FileClose(fh%);
+Message("Power spectrum exported to CSV");
+View(tvh%);
+return 1;
+end;

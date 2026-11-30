@@ -1,0 +1,144 @@
+'$WaveformAverage|Waveform averaging aligned to triggers
+'===============================================================================
+' Example: Average waveform segments aligned to trigger events
+' Demonstrates: SetAverage, sweep processing, error bars
+' Requirements: Spike2 v6.00+
+'===============================================================================
+
+const key$ := "WaveAvg";
+const on%:=1, off%:=0;
+
+var tvh%, avgVh%;
+var waveChan% := 1;
+var trigChan% := 2;
+var preTime := 0.05;    ' 50ms pre-trigger
+var postTime := 0.2;    ' 200ms post-trigger
+var maxSweeps% := 0;    ' 0 = all
+
+'----- MAIN -----
+Profile(key$, "waveChan", 1, waveChan%);
+Profile(key$, "trigChan", 2, trigChan%);
+Profile(key$, "preTime", 0.05, preTime);
+Profile(key$, "postTime", 0.2, postTime);
+Profile(key$, "maxSweeps", 0, maxSweeps%);
+
+HideApps();
+DoToolbar();
+RestoreApps();
+halt;
+
+'----- TOOLBAR -----
+proc DoToolbar()
+ToolbarClear();
+ToolbarSet(0, "Idle", Idle%);
+ToolbarSet(1, "&Quit", Quit%);
+ToolbarSet(3, "&Setup", Setup%);
+ToolbarSet(5, "&Average", Average%);
+ToolbarSet(7, "&Export", Export%);
+Toolbar("Waveform Average", 511);
+end;
+
+func Idle%()
+var hasTime% := (ViewKind(tvh%) = 0);
+ToolbarEnable(3, hasTime%);
+ToolbarEnable(5, hasTime% and waveChan% > 0 and trigChan% > 0);
+ToolbarEnable(7, ViewKind(avgVh%) = 4);
+return 1;
+end;
+
+func Quit%()
+if ViewKind(avgVh%) = 4 then View(avgVh%); FileClose(0, -1); endif;
+Profile(key$, "waveChan", waveChan%);
+Profile(key$, "trigChan", trigChan%);
+Profile(key$, "preTime", preTime);
+Profile(key$, "postTime", postTime);
+Profile(key$, "maxSweeps", maxSweeps%);
+return 0;
+end;
+
+'----- SETUP -----
+func Setup%()
+var ok%;
+repeat
+    DlgCreate("Waveform Average Setup", 100, 100, 55);
+    DlgChan(1, "Waveform channel", 1+7+64);
+    DlgChan(2, "Trigger channel", 8+32+128+4+16);
+    DlgReal(3, "Pre-trigger time (s)", 0.001, 1.0);
+    DlgReal(4, "Post-trigger time (s)", 0.001, 1.0);
+    DlgInteger(5, "Max sweeps (0=all)", 0, 10000);
+    ok% := DlgShow(waveChan%, trigChan%, preTime, postTime, maxSweeps%);
+    if ok% = 1 and waveChan% > 0 and trigChan% > 0 then
+        Average%;
+    endif;
+until ok% = 0;
+return 1;
+end;
+
+'----- AVERAGE -----
+func Average%()
+var nPoints%, title$, sweepCount%;
+var sampleRate, binSize;
+
+View(tvh%);
+if waveChan% <= 0 or trigChan% <= 0 then return 0; endif;
+
+sampleRate := 1.0 / Binsize(waveChan%);
+binSize := Binsize(waveChan%);
+nPoints% := (preTime + postTime) / binSize + 0.5;
+
+' Create average view
+title$ := Print$("Avg Ch%d @ Trig Ch%d", waveChan%, trigChan%);
+avgVh% := SetAverage(waveChan%, nPoints%, preTime, trigChan%);
+WindowTitle$(title$);
+
+' Configure for error bars
+SetAverage(waveChan%, nPoints%, preTime, trigChan%, 1);  ' 1 = include SD
+
+' Process
+if maxSweeps% > 0 then
+    Process(0, Maxtime(), 0, 1, maxSweeps%);
+else
+    Process(0, Maxtime(), 0, 1);
+endif;
+
+sweepCount% := Sweeps();
+ChanComment$(1, Print$("%d sweeps averaged", sweepCount%));
+
+' Scale X axis to time relative to trigger
+XRange(-preTime, postTime);
+XUnits$("s");
+ChanUnits$(1, ChanUnits$(waveChan$));
+Optimise();
+
+Window(0, 0, 80, 60);
+FrontView(avgVh%);
+View(tvh%);
+Message(Print$("Averaged %d sweeps, %d points each", sweepCount%, nPoints%));
+return 1;
+end;
+
+'----- EXPORT -----
+func Export%()
+var fh%, i%, nPoints%;
+var time, mean, sd;
+
+View(avgVh%);
+if ViewKind(avgVh%) <> 4 then return 1; endif;
+
+fh% := FileOpen("", 8, 0, "Export average as CSV");
+if fh% <= 0 then return 1; endif;
+
+nPoints% := Maxtime();
+Print("Time,Mean,SD\n");
+for i% := 0 to nPoints%-1 do
+    time := BinToX(i%) - preTime;
+    mean := View(avgVh%, 1).[i%];
+    sd := BinError(1, i%, 1);  ' Get SD (error bar)
+    Print("%.6f,%.6e,%.6e\n", time, mean, sd);
+next;
+
+FileClose(fh%);
+Message("Average waveform exported");
+View(tvh%);
+return 1;
+end;

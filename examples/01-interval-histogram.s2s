@@ -1,0 +1,98 @@
+'$IntervalHistogram|Interval histogram with toolbar UI
+'===============================================================================
+' Example: Basic interval histogram generator with interactive setup
+' Demonstrates: FileOpen, DlgChan, SetINTH, Process, Toolbar, Profile
+' Requirements: Spike2 v6.00+
+'===============================================================================
+
+const key$ := "IntervalHist";
+const on%:=1, off%:=0;
+
+var tvh%, inthVh%;
+var srcChan% := 1;
+var bins% := 100, binSize := 0.01, offset := 0.0;
+
+'----- MAIN -----
+Profile(key$, "bins", 100, bins%);
+Profile(key$, "binSize", 0.01, binSize);
+Profile(key$, "offset", 0.0, offset);
+Profile(key$, "channel", 1, srcChan%);
+
+HideApps();
+DoToolbar();
+RestoreApps();
+halt;
+
+'----- TOOLBAR -----
+proc DoToolbar()
+ToolbarClear();
+ToolbarSet(0, "Idle", Idle%);
+ToolbarSet(1, "&Quit", Quit%);
+ToolbarSet(3, "&Setup", Setup%);
+ToolbarSet(5, "&Process", Process%);
+Toolbar("Interval Histogram Generator", 511);
+end;
+
+func Idle%()
+var hasTime% := (ViewKind(tvh%) = 0);
+ToolbarEnable(3, hasTime%);
+ToolbarEnable(5, hasTime% and srcChan% > 0);
+return 1;
+end;
+
+func Quit%()
+if ViewKind(inthVh%) = 4 then
+    View(inthVh%); FileClose(0, -1);
+endif;
+Profile(key$, "bins", bins%);
+Profile(key$, "binSize", binSize);
+Profile(key$, "offset", offset);
+Profile(key$, "channel", srcChan%);
+return 0;
+end;
+
+'----- SETUP DIALOG -----
+func Setup%()
+var ok%;
+repeat
+    DlgCreate("Interval Histogram Setup", 100, 100, 60);
+    DlgChan(1, "Event channel", 2+8+16+64+2048);  ' Event, Marker, WaveMark, RealMark
+    DlgInteger(2, "Number of bins", 10, 10000, 0, 2, 1);
+    DlgReal(3, "Bin width (s)", 0.0001, 10.0, 0, 4, 1);
+    DlgReal(4, "Start offset (s)", -100.0, 100.0, 0, 6, 1);
+    ok% := DlgShow(srcChan%, bins%, binSize, offset);
+    if ok% = 1 and srcChan% > 0 then
+        Process%();
+    endif;
+until ok% = 0;
+return 1;
+end;
+
+'----- PROCESS -----
+func Process%()
+var n%, ra[], hist%[], left%, right%;
+var title$, units$;
+
+View(tvh%);
+if srcChan% <= 0 then return 0; endif;
+
+n% := Count(srcChan%, 0, Maxtime());
+if n% = 0 then
+    Message("No events in channel " + Str$(srcChan%));
+    return 0;
+endif;
+
+var ra[n%];
+ChanData(srcChan%, ra[], 0, Maxtime());
+
+' Create result view
+title$ := Print$("INTH Ch%d: %s", srcChan%, FileName$(3)+FileName$(4));
+inthVh% := SetINTH(srcChan%, bins%, binSize, offset, title$, "s", "Count");
+Process(0, Maxtime(), 0, 1);
+
+Window(0, 0, 80, 60);
+FrontView(inthVh%);
+View(tvh%);
+Message(Print$("Processed %d events into %d bins", n%, bins%));
+return 1;
+end;

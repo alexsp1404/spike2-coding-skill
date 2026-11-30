@@ -1,0 +1,131 @@
+'$PSTHAnalysis|Peri-Stimulus Time Histogram with toolbar
+'===============================================================================
+' Example: PSTH generation for spike data aligned to stimulus markers
+' Demonstrates: SetPSTH, trigger channels, multiple sweep processing
+' Requirements: Spike2 v6.00+
+'===============================================================================
+
+const key$ := "PSTHAnalysis";
+const on%:=1, off%:=0;
+
+var tvh%, psthVh%;
+var spikeChan% := 1;
+var trigChan% := 2;
+var preTime := 0.1;     ' 100ms pre-stimulus
+var postTime := 0.5;    ' 500ms post-stimulus
+var binSize := 0.005;   ' 5ms bins
+
+'----- MAIN -----
+Profile(key$, "spikeChan", 1, spikeChan%);
+Profile(key$, "trigChan", 2, trigChan%);
+Profile(key$, "preTime", 0.1, preTime);
+Profile(key$, "postTime", 0.5, postTime);
+Profile(key$, "binSize", 0.005, binSize);
+
+HideApps();
+DoToolbar();
+RestoreApps();
+halt;
+
+'----- TOOLBAR -----
+proc DoToolbar()
+ToolbarClear();
+ToolbarSet(0, "Idle", Idle%);
+ToolbarSet(1, "&Quit", Quit%);
+ToolbarSet(3, "&Setup", Setup%);
+ToolbarSet(5, "&Generate", Generate%);
+ToolbarSet(7, "&Save", Save%);
+Toolbar("PSTH Analysis", 511);
+end;
+
+func Idle%()
+var hasTime% := (ViewKind(tvh%) = 0);
+ToolbarEnable(3, hasTime%);
+ToolbarEnable(5, hasTime% and spikeChan% > 0 and trigChan% > 0);
+ToolbarEnable(7, ViewKind(psthVh%) = 4);
+return 1;
+end;
+
+func Quit%()
+if ViewKind(psthVh%) = 4 then
+    View(psthVh%); FileClose(0, -1);
+endif;
+Profile(key$, "spikeChan", spikeChan%);
+Profile(key$, "trigChan", trigChan%);
+Profile(key$, "preTime", preTime);
+Profile(key$, "postTime", postTime);
+Profile(key$, "binSize", binSize);
+return 0;
+end;
+
+'----- SETUP DIALOG -----
+func Setup%()
+var ok%;
+repeat
+    DlgCreate("PSTH Setup", 100, 100, 60);
+    DlgChan(1, "Spike channel (Event/WaveMark)", 2+16+64);
+    DlgChan(2, "Trigger channel (Marker)", 8+32+128);
+    DlgReal(3, "Pre-stimulus time (s)", 0.001, 10.0, 0, 2, 3);
+    DlgReal(4, "Post-stimulus time (s)", 0.001, 10.0, 0, 4, 3);
+    DlgReal(5, "Bin width (s)", 0.0001, 0.1, 0, 6, 4);
+    ok% := DlgShow(spikeChan%, trigChan%, preTime, postTime, binSize);
+    if ok% = 1 then
+        if spikeChan% <= 0 or trigChan% <= 0 then
+            Message("Please select both spike and trigger channels");
+        else
+            Generate%;
+        endif;
+    endif;
+until ok% = 0;
+return 1;
+end;
+
+'----- GENERATE PSTH -----
+func Generate%()
+var nBins%, nSweeps%;
+var title$, xUnits$;
+
+View(tvh%);
+if spikeChan% <= 0 or trigChan% <= 0 then return 0; endif;
+
+' Calculate number of bins
+nBins% := (preTime + postTime) / binSize + 0.5;
+
+' Create PSTH view
+title$ := Print$("PSTH: Spikes Ch%d @ Trig Ch%d", spikeChan%, trigChan%);
+xUnits$ := "s";
+psthVh% := SetPSTH(spikeChan%, nBins%, binSize, preTime, trigChan%);
+WindowTitle$(title$);
+
+' Process all data
+Process(0, Maxtime(), 0, 1);
+
+' Get sweep count
+nSweeps% := Sweeps();
+ChanComment$(1, Print$("%d sweeps, %d bins of %.3fs", nSweeps%, nBins%, binSize));
+
+' Scale to spikes/second
+ArrMul(View(psthVh%, 1).[], nSweeps% > 0 ? 1.0/(nSweeps% * binSize) : 0);
+YAxisMode(8192, 1, 8, 0);  ' Horizontal Y axis label
+ChanUnits$(1, "Hz");
+Optimise();
+
+Window(0, 0, 80, 60);
+FrontView(psthVh%);
+View(tvh%);
+Message(Print$("PSTH complete: %d sweeps, %d bins", nSweeps%, nBins%));
+return 1;
+end;
+
+'----- SAVE RESULTS -----
+func Save%()
+var fh%;
+if ViewKind(psthVh%) <> 4 then return 1; endif;
+View(psthVh%);
+fh% := FileSaveAs("", 0, 0, "Save PSTH data as");
+if fh% > 0 then
+    Message("PSTH data saved");
+endif;
+View(tvh%);
+return 1;
+end;

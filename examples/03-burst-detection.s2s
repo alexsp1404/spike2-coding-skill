@@ -1,0 +1,182 @@
+'$BurstDetection|Burst detection using interval threshold
+'===============================================================================
+' Example: Detect bursts in event data using max interval criterion
+' Demonstrates: BurstMake, BurstRevise, MemChan, cursor interaction
+' Requirements: Spike2 v6.00+
+'===============================================================================
+
+const key$ := "BurstDetect";
+const on%:=1, off%:=0;
+
+var tvh%, burstCh%;
+var srcChan% := 1;
+var maxInterval := 0.1;    ' Max interval within burst (s)
+var minEvents% := 3;       ' Minimum events per burst
+var maxBurst := 1.0;       ' Max burst duration (s)
+var minGap := 0.2;         ' Min gap between bursts (s)
+
+'----- MAIN -----
+Profile(key$, "channel", 1, srcChan%);
+Profile(key$, "maxInt", 0.1, maxInterval);
+Profile(key$, "minEv", 3, minEvents%);
+Profile(key$, "maxBst", 1.0, maxBurst);
+Profile(key$, "minGap", 0.2, minGap);
+
+HideApps();
+DoToolbar();
+RestoreApps();
+halt;
+
+'----- TOOLBAR -----
+proc DoToolbar()
+ToolbarClear();
+ToolbarSet(0, "Idle", Idle%);
+ToolbarSet(1, "&Quit", Quit%);
+ToolbarSet(3, "&Setup", Setup%);
+ToolbarSet(5, "&Detect", Detect%);
+ToolbarSet(7, "&Revise", Revise%);
+ToolbarSet(9, "&Save", Save%);
+Toolbar("Burst Detection", 511);
+end;
+
+func Idle%()
+var hasTime% := (ViewKind(tvh%) = 0);
+ToolbarEnable(3, hasTime%);
+ToolbarEnable(5, hasTime% and srcChan% > 0);
+ToolbarEnable(7, hasTime% and burstCh% > 0);
+ToolbarEnable(9, hasTime% and burstCh% > 0);
+return 1;
+end;
+
+func Quit%()
+if burstCh% > 0 then
+    View(tvh%);
+    ChanDelete(burstCh%);
+    burstCh% := 0;
+endif;
+Profile(key$, "channel", srcChan%);
+Profile(key$, "maxInt", maxInterval);
+Profile(key$, "minEv", minEvents%);
+Profile(key$, "maxBst", maxBurst);
+Profile(key$, "minGap", minGap);
+return 0;
+end;
+
+'----- SETUP -----
+func Setup%()
+var ok%;
+repeat
+    DlgCreate("Burst Detection Setup", 100, 100, 60);
+    DlgChan(1, "Event channel", 2+8+16+64+2048);
+    DlgReal(2, "Max interval in burst (s)", 0.001, 10.0, 0, 2, 3);
+    DlgInteger(3, "Min events per burst", 2, 1000);
+    DlgReal(4, "Max burst duration (s)", 0.01, 100.0, 0, 4, 2);
+    DlgReal(5, "Min gap between bursts (s)", 0.0, 10.0, 0, 6, 2);
+    ok% := DlgShow(srcChan%, maxInterval, minEvents%, maxBurst, minGap);
+until ok% = 0;
+return 1;
+end;
+
+'----- DETECT BURSTS -----
+func Detect%()
+var nBursts%, nEvents%;
+var title$, comment$;
+
+View(tvh%);
+if srcChan% <= 0 then return 0; endif;
+
+nEvents% := Count(srcChan%, 0, Maxtime());
+if nEvents% = 0 then
+    Message("No events in selected channel");
+    return 0;
+endif;
+
+' Create memory level channel for bursts
+if burstCh% > 0 then ChanDelete(burstCh%); endif;
+burstCh% := MemChan(4);  ' Level channel
+ChanTitle$(burstCh%, "Bursts");
+
+' Detect bursts using BurstMake
+nBursts% := BurstMake(burstCh%, srcChan%, 0, Maxtime(), maxInterval, maxInterval, minEvents%);
+if nBursts% = 0 then
+    Message("No bursts found with current parameters");
+    ChanDelete(burstCh%);
+    burstCh% := 0;
+    return 0;
+endif;
+
+' Revise: delete short bursts, merge close bursts
+nBursts% := BurstRevise(burstCh%, burstCh%, 0, Maxtime(), minGap, maxBurst);
+if nBursts% = 0 then
+    Message("No bursts remain after revision");
+    ChanDelete(burstCh%);
+    burstCh% := 0;
+    return 0;
+endif;
+
+ChanShow(burstCh%);
+ChanSelect(burstCh%, 1);
+
+title$ := Print$("Bursts Ch%d (maxInt=%.3f, minEv=%d)", srcChan%, maxInterval, minEvents%);
+comment$ := Print$("%d bursts, %d events, maxInt=%.3fs, minGap=%.3fs, maxDur=%.3fs",
+    nBursts%, nEvents%, maxInterval, minGap, maxBurst);
+ChanComment$(burstCh%, comment$);
+
+Window(0, 0, 100, 50);
+FrontView(tvh%);
+Message(Print$("Detected %d bursts", nBursts%));
+return 1;
+end;
+
+'----- REVISE BURSTS (interactive with cursors) -----
+func Revise%()
+var ok%, nBursts%;
+var newMinGap := minGap, newMaxDur := maxBurst;
+
+View(tvh%);
+if burstCh% <= 0 then return 0; endif;
+
+' Show cursors for interactive revision
+CursorNew(0, 1);
+CursorNew(Maxtime(), 2);
+CursorLabel(4, 1, "Start");
+CursorLabel(4, 2, "End");
+
+repeat
+    DlgCreate("Revise Bursts", 100, 100, 50);
+    DlgReal(1, "Min gap between bursts (s)", 0.0, 10.0);
+    DlgReal(2, "Max burst duration (s)", 0.01, 100.0);
+    DlgText("Drag cursors to select time range, then OK", 2, 4);
+    ok% := DlgShow(newMinGap, newMaxDur);
+    if ok% = 1 then
+        nBursts% := BurstRevise(burstCh%, burstCh%, Cursor(1), Cursor(2), newMinGap, newMaxDur);
+        Message(Print$("%d bursts after revision", nBursts%));
+    endif;
+until ok% = 0;
+
+CursorDelete(-1);
+return 1;
+end;
+
+'----- SAVE TO DISK -----
+func Save%()
+var freeCh%, comment$;
+
+View(tvh%);
+if burstCh% <= 0 then return 1; endif;
+
+ChanList(freeCh%, 128);  ' Find free disk channel
+if freeCh% = 0 then
+    Message("No free disk channels");
+    return 1;
+endif;
+
+MemSave(burstCh%, freeCh%, 4);  ' Save as level channel
+ChanTitle$(freeCh%, Print$("Burst_Ch%d", srcChan%));
+comment$ := ChanComment$(burstCh%);
+ChanComment$(freeCh%, comment$);
+ChanShow(freeCh%);
+
+Message(Print$("Bursts saved to channel %d", freeCh%));
+return 1;
+end;
